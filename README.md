@@ -57,27 +57,51 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+If your shell reports `streamlit: command not found` (common on Windows
+when Python's Scripts folder isn't on `PATH`), use the module form
+instead — it works regardless of `PATH`:
+
+```bash
+python -m streamlit run app.py
+```
+
 Then open the URL Streamlit prints (typically `http://localhost:8501`).
 The app has two tabs:
 
 1. **Upload Files** — upload the XLSForm directly from your computer.
+   Recommended for local use; no cloud credentials required.
 2. **Google Drive & Box** — paste a Drive share link (with optional
    Google sign-in for access-restricted files) and a local folder path
    for the output.
 
 The bundled `hfc_inputs.xlsm` is used as the template by default.
 
-### Command line
+### Command line (optional — for automated Drive → Box pipelines)
 
-Open `populate_hfc_inputs.py` and fill in the `CONFIG` section with your
-Google Drive file ID, Box file IDs, and OAuth credentials. Then run:
+`populate_hfc_inputs.py` pulls a survey from Google Drive and pushes the
+populated file to Box automatically. It requires OAuth setup for both
+services. **Most users should use the web app above instead** — the CLI
+is only useful when running the tool unattended on a schedule.
 
-```bash
-python populate_hfc_inputs.py
-```
+Setup steps:
 
-On first run, follow the browser prompts to authorize Google Drive and
-Box. Tokens are saved locally so subsequent runs are non-interactive.
+1. **Google Drive credentials** — create a project at
+   [Google Cloud Console](https://console.cloud.google.com), enable the
+   Drive API, then download an OAuth client credentials JSON and save it
+   as `google_credentials.json` in the repo folder.
+2. **Box credentials** — create a custom app at
+   [developer.box.com](https://developer.box.com), then note its Client
+   ID and Client Secret.
+3. **Fill in the CONFIG block** at the top of `populate_hfc_inputs.py`
+   with your file IDs and Box credentials.
+4. Run it:
+
+   ```bash
+   python populate_hfc_inputs.py
+   ```
+
+On first run, follow the browser prompts to authorize both services.
+Tokens are saved locally so subsequent runs are non-interactive.
 
 ## How it works
 
