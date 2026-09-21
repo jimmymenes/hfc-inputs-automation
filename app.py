@@ -255,28 +255,39 @@ def classify_survey_variables(survey_bytes):
             continue
 
         in_repeat = repeat_depth > 0
+        nested_repeat = repeat_depth > 1
         base = t.split()[0] if t else ""
         if "begin" in str(t) and "group" in str(t):
-            groups.append({"name": n, "label": l, "in_repeat": in_repeat})
+            groups.append({"name": n, "label": l,
+                           "in_repeat": in_repeat, "nested_repeat": nested_repeat})
         elif base in SKIP_TYPES or not base:
             continue
         elif base in ("integer", "decimal"):
             numerics.append({"name": n, "type": t, "label": l,
-                             "in_repeat": in_repeat, "constraint": constraint})
+                             "in_repeat": in_repeat, "nested_repeat": nested_repeat,
+                             "constraint": constraint})
         elif base in ("select_one", "select_multiple"):
-            selects.append({"name": n, "type": t, "label": l, "in_repeat": in_repeat})
+            selects.append({"name": n, "type": t, "label": l,
+                            "in_repeat": in_repeat, "nested_repeat": nested_repeat})
         elif base == "text":
-            texts.append({"name": n, "label": l, "in_repeat": in_repeat})
+            texts.append({"name": n, "label": l,
+                          "in_repeat": in_repeat, "nested_repeat": nested_repeat})
 
     wb.close()
     return numerics, selects, texts, groups
 
 
 def fmt_name(v):
-    """Append * to variable name when it lives inside a repeat group, so
-    Stata can match the wide-format instances (e.g. var_r1, var_r2 -> var_r*)."""
+    """Append a Stata wildcard so wide-format instances can be matched:
+      * single repeat group  -> `*`   (e.g. var_r1, var_r2 -> var_r*)
+      * nested repeat group  -> `??`  (two indices -> var_r?_r? style)
+    Non-repeat variables are returned unchanged."""
     name = str(v["name"]).strip()
-    return f"{name}*" if v.get("in_repeat") else name
+    if v.get("nested_repeat"):
+        return f"{name}??"
+    if v.get("in_repeat"):
+        return f"{name}*"
+    return name
 
 
 def existing_vars(ws, col=0):
