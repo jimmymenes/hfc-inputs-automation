@@ -32,6 +32,8 @@ import os
 import re
 import tempfile
 
+import survey_rules
+
 # ============================================================
 # CONFIG — edit these values
 # ============================================================
@@ -363,6 +365,13 @@ def classify_survey_variables(survey_path: str):
     rows_iter = ws.iter_rows(values_only=True)
     header_row = next(rows_iter, ()) or ()
     col_idx = {str(h).strip().lower(): i for i, h in enumerate(header_row) if h}
+    # Labels often live in `label:English` (multi-language forms); alias the
+    # first label column to `label` so clean_label() finds it.
+    if "label" not in col_idx:
+        for _k, _i in col_idx.items():
+            if _k.startswith("label"):
+                col_idx["label"] = _i
+                break
 
     def cell(row, name, default=""):
         idx = col_idx.get(name)
@@ -444,26 +453,20 @@ def existing_vars(ws, col=0):
     return vals
 
 
-_OTHER_SUFFIXES = ("_oth", "_other", "_specify", "_oth_r", "_other_r", "_specify_r")
-
-
-def populate_other_specify(ws, selects, texts):
-    text_by_name = {v["name"]: v for v in texts}
-    existing = existing_vars(ws, col=0)
-
+def populate_other_specify(ws, pairs):
+    """`pairs` comes from survey_rules.derive_other_specify: each select
+    question matched to its "other, specify" text field via the text
+    field's relevance (falls back to name suffixes)."""
+    existing = existing_vars(ws)
     added = 0
-    for v in selects:
-        name = v["name"]
-        for suffix in _OTHER_SUFFIXES:
-            child = name + suffix
-            child_var = text_by_name.get(child)
-            if child_var and name not in existing:
-                child_label = child_var.get("label") or "Other, specify"
-                ws.append((fmt_name(v), v["label"], fmt_name(child_var), child_label,
-                           None, None, "id member_name village enumerator_id"))
-                existing.add(name)
-                added += 1
-                break
+    for parent, child, code in pairs:
+        if fmt_name(parent) in existing:
+            continue
+        ws.append((fmt_name(parent), parent["label"], fmt_name(child),
+                   child["label"] or "Other, specify", f"other code {code}", None,
+                   "id member_name village enumerator_id"))
+        existing.add(fmt_name(parent))
+        added += 1
     return added
 
 
@@ -494,12 +497,16 @@ def populate_constraints(ws, numerics):
     return added
 
 
-def populate_logic(ws, numerics):
-    """Logic checks are study-specific cross-variable consistency rules and
-    cannot reliably be derived from XLSForm metadata alone — the constraint
-    column rarely encodes them, and patterns like annual/monthly pairs are
-    naming-convention-dependent. Sheet is left for the user to fill in."""
-    return 0
+def populate_logic(ws, rules):
+    """Logic rules derived from the form itself (see survey_rules.derive_logic):
+    cross-field constraints, fixed-length IDs/phones, and 'None' exclusivity.
+    Study-specific business rules still need to be added by hand."""
+    added = 0
+    for r in rules:
+        ws.append((r["variable"], r["label"], r["assert_"], r["if_condition"],
+                   r["notes"], None, "id member_name village enumerator_id"))
+        added += 1
+    return added
 
 
 def populate_enumstats(ws, numerics):
@@ -530,16 +537,19 @@ def populate_hfc_inputs(survey_path: str, template_path: str, output_path: str):
 
     print("\n  Classifying survey variables...")
     numerics, selects, texts, groups = classify_survey_variables(survey_path)
+    rows, choices = survey_rules.parse_survey(survey_path)
+    other_pairs = survey_rules.derive_other_specify(rows, choices)
+    logic_rules, logic_skipped = survey_rules.derive_logic(rows, choices)
     print(f"    Found {len(numerics)} numeric, {len(selects)} select, {len(texts)} text variables")
 
     print("  Loading HFC template...")
     wb = load_workbook(template_path, keep_vba=True)
 
     results = {}
-    results["other specify"] = populate_other_specify(wb["other specify"], selects, texts)
+    results["other specify"] = populate_other_specify(wb["other specify"], other_pairs)
     results["outliers"]      = populate_outliers(wb["outliers"], numerics)
     results["constraints"]   = populate_constraints(wb["constraints"], numerics)
-    results["logic"]         = populate_logic(wb["logic"], numerics)
+    results["logic"]         = populate_logic(wb["logic"], logic_rules)
     results["enumstats"]     = populate_enumstats(wb["enumstats"], numerics)
     results["text audits"]   = populate_text_audits(wb["text audits"], groups)
 
@@ -548,6 +558,8 @@ def populate_hfc_inputs(survey_path: str, template_path: str, output_path: str):
 
     for sheet, count in results.items():
         print(f"    {sheet:20} +{count} rows added")
+    for var, why in logic_skipped:
+        print(f"    logic: review by hand -> {var} ({why})")
 
     return results
 

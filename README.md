@@ -25,6 +25,16 @@ same populated `hfc_inputs.xlsm` template.
   `.>=0 and .<=100`, `. between 0 and 24`, and paren-nested expressions
   such as `(.>=0 or .=-888 or .=-999) and .<50`. Missing-value codes are
   filtered out automatically.
+- **Other-specify matching by relevance** — each "other, specify" text
+  field is paired with its select question using the field's `relevance`
+  (e.g. `selected(${B1_1_livestock}, '-99')`), so children that are not
+  named `<parent>_oth` are still found. Name-suffix matching is the
+  fallback.
+- **Logic sheet from the form** — builds checks from the form itself:
+  cross-field constraints (sums, "cannot exceed" checks, ID matches),
+  fixed-length digit fields (phones), and the "None" option in
+  `select_multiple` lists. Study-specific rules still need adding by
+  hand; anything the tool could not translate is listed for review.
 - **`combine = yes`** written to `outliers` and `enumstats` for every
   variable inside a repeat group.
 - **Broad `other, specify` detection** — matches child-text suffixes
@@ -119,8 +129,8 @@ For each numeric, select, text, and group in the form, the populator:
      `combine = yes` for repeat-group vars.
    - `constraints` — `hard_min` / `hard_max` parsed from the form's
      `constraint` cell. Soft bounds left blank for study-specific tuning.
-   - `logic` — left empty for the user to populate with study-specific
-     cross-variable rules.
+   - `logic` — checks derived from the form (see above); add
+     study-specific rules by hand.
    - `enumstats` — universal defaults with `combine = yes` for
      repeat-group vars.
    - `text audits` — one row per `begin group` in the form.
@@ -130,6 +140,7 @@ For each numeric, select, text, and group in the form, the populator:
 ```
 ├── app.py                        # Streamlit web app
 ├── populate_hfc_inputs.py        # CLI script (Google Drive + Box)
+├── survey_rules.py               # Form-derived other-specify + logic rules
 ├── hfc_inputs.xlsm               # HFC inputs template (bundled)
 ├── requirements.txt              # Python dependencies
 ├── HOW_TO_RUN.txt                # Quick-start notes
