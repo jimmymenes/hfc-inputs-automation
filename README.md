@@ -35,6 +35,11 @@ same populated `hfc_inputs.xlsm` template.
   fixed-length digit fields (phones), and the "None" option in
   `select_multiple` lists. Study-specific rules still need adding by
   hand; anything the tool could not translate is listed for review.
+- **`keep` column** — written to the other specify, outliers and logic
+  sheets. Type the variables in the app's "Keep variables" box (CLI: set
+  `KEEP_VARS`), or leave it blank and the tool detects the household ID,
+  up to two location fields, and the supervisor and enumerator fields
+  from the form.
 - **`combine = yes`** written to `outliers` and `enumstats` for every
   variable inside a repeat group.
 - **Broad `other, specify` detection** — matches child-text suffixes

@@ -48,6 +48,10 @@ BOX_TEMPLATE_FILE_ID = "YOUR_BOX_TEMPLATE_FILE_ID_HERE"
 # (find it in the Box URL when you open the folder)
 BOX_OUTPUT_FOLDER_ID = "YOUR_BOX_OUTPUT_FOLDER_ID_HERE"
 
+# Variables written to the `keep` column (space-separated, for example
+# "O_hh_id O_woreda O_kebele supervisor"). Leave "" to auto-detect from the form.
+KEEP_VARS = ""
+
 # Output filename saved to Box
 OUTPUT_FILENAME = "hfc_inputs_populated.xlsm"
 
@@ -453,7 +457,7 @@ def existing_vars(ws, col=0):
     return vals
 
 
-def populate_other_specify(ws, pairs):
+def populate_other_specify(ws, pairs, keep):
     """`pairs` comes from survey_rules.derive_other_specify: each select
     question matched to its "other, specify" text field via the text
     field's relevance (falls back to name suffixes)."""
@@ -464,19 +468,19 @@ def populate_other_specify(ws, pairs):
             continue
         ws.append((fmt_name(parent), parent["label"], fmt_name(child),
                    child["label"] or "Other, specify", f"other code {code}", None,
-                   "id member_name village enumerator_id"))
+                   keep))
         existing.add(fmt_name(parent))
         added += 1
     return added
 
 
-def populate_outliers(ws, numerics):
+def populate_outliers(ws, numerics, keep):
     existing = existing_vars(ws, col=0)
     added = 0
     for v in numerics:
         if v["name"] not in existing:
             combine = "yes" if v.get("in_repeat") else None
-            ws.append((fmt_name(v), v["label"], "enum", "sd", 3, combine, None, None, "id member_name enumerator_id"))
+            ws.append((fmt_name(v), v["label"], "enum", "sd", 3, combine, None, None, keep))
             added += 1
     return added
 
@@ -497,14 +501,14 @@ def populate_constraints(ws, numerics):
     return added
 
 
-def populate_logic(ws, rules):
+def populate_logic(ws, rules, keep):
     """Logic rules derived from the form itself (see survey_rules.derive_logic):
     cross-field constraints, fixed-length IDs/phones, and 'None' exclusivity.
     Study-specific business rules still need to be added by hand."""
     added = 0
     for r in rules:
         ws.append((r["variable"], r["label"], r["assert_"], r["if_condition"],
-                   r["notes"], None, "id member_name village enumerator_id"))
+                   r["notes"], None, keep))
         added += 1
     return added
 
@@ -540,16 +544,18 @@ def populate_hfc_inputs(survey_path: str, template_path: str, output_path: str):
     rows, choices = survey_rules.parse_survey(survey_path)
     other_pairs = survey_rules.derive_other_specify(rows, choices)
     logic_rules, logic_skipped = survey_rules.derive_logic(rows, choices)
+    keep = " ".join(KEEP_VARS.split()) or survey_rules.detect_keep_vars(rows)
+    print(f"    keep column: {keep or '(none detected - set KEEP_VARS)'}")
     print(f"    Found {len(numerics)} numeric, {len(selects)} select, {len(texts)} text variables")
 
     print("  Loading HFC template...")
     wb = load_workbook(template_path, keep_vba=True)
 
     results = {}
-    results["other specify"] = populate_other_specify(wb["other specify"], other_pairs)
-    results["outliers"]      = populate_outliers(wb["outliers"], numerics)
+    results["other specify"] = populate_other_specify(wb["other specify"], other_pairs, keep)
+    results["outliers"]      = populate_outliers(wb["outliers"], numerics, keep)
     results["constraints"]   = populate_constraints(wb["constraints"], numerics)
-    results["logic"]         = populate_logic(wb["logic"], logic_rules)
+    results["logic"]         = populate_logic(wb["logic"], logic_rules, keep)
     results["enumstats"]     = populate_enumstats(wb["enumstats"], numerics)
     results["text audits"]   = populate_text_audits(wb["text audits"], groups)
 

@@ -28,7 +28,6 @@ st.set_page_config(
 )
 
 st.title("📋 HFC Inputs Auto-Populator")
-st.caption("Innovations for Poverty Action · Data Management Tool")
 st.markdown("---")
 st.markdown(
     "Upload your SurveyCTO XLSForm or pull it directly from Google Drive — "
@@ -303,7 +302,7 @@ def existing_vars(ws, col=0):
     return {str(row[col]).strip() for row in ws.iter_rows(min_row=2, values_only=True) if row[col]}
 
 
-def populate_other_specify(ws, pairs):
+def populate_other_specify(ws, pairs, keep):
     """`pairs` comes from survey_rules.derive_other_specify: each select
     question matched to its "other, specify" text field via the text
     field's relevance (falls back to name suffixes)."""
@@ -314,19 +313,19 @@ def populate_other_specify(ws, pairs):
             continue
         ws.append((fmt_name(parent), parent["label"], fmt_name(child),
                    child["label"] or "Other, specify", f"other code {code}", None,
-                   "id member_name village enumerator_id"))
+                   keep))
         existing.add(fmt_name(parent))
         added += 1
     return added
 
 
-def populate_outliers(ws, numerics):
+def populate_outliers(ws, numerics, keep):
     existing = existing_vars(ws)
     added = 0
     for v in numerics:
         if v["name"] not in existing:
             combine = "yes" if v.get("in_repeat") else None
-            ws.append((fmt_name(v), v["label"], "enum", "sd", 3, combine, None, None, "id member_name enumerator_id"))
+            ws.append((fmt_name(v), v["label"], "enum", "sd", 3, combine, None, None, keep))
             added += 1
     return added
 
@@ -347,14 +346,14 @@ def populate_constraints(ws, numerics):
     return added
 
 
-def populate_logic(ws, rules):
+def populate_logic(ws, rules, keep):
     """Logic rules derived from the form itself (see survey_rules.derive_logic):
     cross-field constraints, fixed-length IDs/phones, and 'None' exclusivity.
     Study-specific business rules still need to be added by hand."""
     added = 0
     for r in rules:
         ws.append((r["variable"], r["label"], r["assert_"], r["if_condition"],
-                   r["notes"], None, "id member_name village enumerator_id"))
+                   r["notes"], None, keep))
         added += 1
     return added
 
@@ -388,7 +387,7 @@ def clear_data_rows(ws):
         ws.delete_rows(2, ws.max_row)
 
 
-def run_population(survey_bytes: bytes, template_bytes: bytes) -> bytes:
+def run_population(survey_bytes: bytes, template_bytes: bytes, keep_override: str = "") -> bytes:
     from openpyxl import load_workbook
 
     numerics, selects, texts, groups = classify_survey_variables(survey_bytes)
@@ -397,6 +396,11 @@ def run_population(survey_bytes: bytes, template_bytes: bytes) -> bytes:
     logic_rules, logic_skipped = survey_rules.derive_logic(rows, choices)
     st.session_state["logic_skipped"] = logic_skipped
 
+    # `keep` column: what the user typed, else detected from the form.
+    keep_override = " ".join((keep_override or "").split())
+    keep = keep_override or survey_rules.detect_keep_vars(rows)
+    st.session_state["keep_used"] = (keep, bool(keep_override))
+
     wb = load_workbook(io.BytesIO(template_bytes), keep_vba=True)
 
     # Clear existing data rows so output always starts at row 2
@@ -404,10 +408,10 @@ def run_population(survey_bytes: bytes, template_bytes: bytes) -> bytes:
         clear_data_rows(wb[sheet_name])
 
     results = {
-        "other specify": populate_other_specify(wb["other specify"], other_pairs),
-        "outliers":      populate_outliers(wb["outliers"], numerics),
+        "other specify": populate_other_specify(wb["other specify"], other_pairs, keep),
+        "outliers":      populate_outliers(wb["outliers"], numerics, keep),
         "constraints":   populate_constraints(wb["constraints"], numerics),
-        "logic":         populate_logic(wb["logic"], logic_rules),
+        "logic":         populate_logic(wb["logic"], logic_rules, keep),
         "enumstats":     populate_enumstats(wb["enumstats"], numerics),
         "text audits":   populate_text_audits(wb["text audits"], groups),
     }
@@ -430,6 +434,14 @@ def show_results(output_bytes, results, n_num, n_sel, n_txt, filename):
     for sheet, count in results.items():
         icon = "✅" if count > 0 else "➖"
         st.markdown(f"{icon} `{sheet}` — **+{count}** rows")
+
+    keep_used, typed = st.session_state.get("keep_used", ("", False))
+    if keep_used:
+        st.info(f"`keep` column: **{keep_used}** "
+                + ("(typed by you)" if typed else "(detected from the form - type your own above to override)"))
+    else:
+        st.warning("No identifying variables were detected for the `keep` column. "
+                   "Type them in the Keep variables box and run again.")
 
     skipped = st.session_state.get("logic_skipped") or []
     if skipped:
@@ -558,6 +570,15 @@ if "code" in _qp and "google_token" not in st.session_state:
 # Tab 2: Use Google Drive + Box IDs
 # ─────────────────────────────────────────────────────────────
 
+keep_vars_input = st.text_input(
+    "Keep variables (optional)",
+    key="keep_vars",
+    placeholder="e.g. O_hh_id O_woreda O_kebele supervisor",
+    help="Written to the `keep` column of the other specify, outliers and logic "
+         "sheets. Leave blank and the app picks the household ID, location, "
+         "supervisor and enumerator variables from your form. Separate names with spaces.",
+)
+
 tab1, tab2 = st.tabs(["📁  Upload Files", "☁️  Google Drive & Box"])
 
 # ── TAB 1: UPLOAD ────────────────────────────────────────────
@@ -594,7 +615,7 @@ with tab1:
                     else:
                         template_bytes = template_file.read()
                     output_bytes, results, n_num, n_sel, n_txt = run_population(
-                        survey_bytes, template_bytes
+                        survey_bytes, template_bytes, keep_vars_input
                     )
                     show_results(output_bytes, results, n_num, n_sel, n_txt, out_name)
                 except Exception as e:
@@ -822,7 +843,7 @@ with tab2:
             try:
                 survey_bytes = download_gdrive_file(gdrive_file_id)
                 output_bytes, results, n_num, n_sel, n_txt = run_population(
-                    survey_bytes, template_bytes_cloud
+                    survey_bytes, template_bytes_cloud, keep_vars_input
                 )
                 if is_windows_local and out_folder != "download_only":
                     from pathlib import Path

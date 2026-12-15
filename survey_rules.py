@@ -316,3 +316,44 @@ def derive_logic(rows, choices):
                       "if_condition": f"{dummy}==1",
                       "notes": "from choice list"})
     return rules, skipped
+
+
+# -------------------------------------------------------- keep variables --
+
+_HHID_PATTERNS = (
+    r"^(\w*_)?(hhid|hh_id|household_id|householdid)$",
+    r"^(\w*_)?(respondent|resp|farmer|member|participant)_?id$",
+    r"^(\w*_)?id$",
+)
+_LOCATION = re.compile(r"(region|district|woreda|zone|kebele|ward|village|community|county|cluster|ketena)", re.I)
+_STAFF = (
+    re.compile(r"^(\w*_)?supervisor(_id)?$", re.I),
+    re.compile(r"^(\w*_)?(enumerator|enum|surveyor|interviewer)(_id)?$", re.I),
+)
+
+
+def detect_keep_vars(rows, max_locations=2):
+    """Suggest the identifying variables for the `keep` column, in this order:
+    household/respondent ID, up to `max_locations` location fields, then the
+    supervisor and enumerator fields. Only top-level (non-repeat) questions
+    are considered. Returns a space-separated string for Stata, or ''."""
+    top = [r for r in rows if not r["in_repeat"] and r["base"] != "calculate"
+           and r["base"] not in ("note", "start", "end", "deviceid")]
+    keep = []
+
+    for pat in _HHID_PATTERNS:
+        hit = next((r for r in top if re.match(pat, r["name"], re.I)
+                    and r["base"] in ("text", "integer", "decimal", "select_one")), None)
+        if hit:
+            keep.append(hit["name"])
+            break
+
+    locs = [r["name"] for r in top if r["base"] == "select_one" and _LOCATION.search(r["name"])]
+    keep += locs[:max_locations]
+
+    for pat in _STAFF:
+        hit = next((r for r in top if re.match(pat, r["name"])
+                    and r["base"] in ("select_one", "text", "integer")), None)
+        if hit and hit["name"] not in keep:
+            keep.append(hit["name"])
+    return " ".join(keep)
