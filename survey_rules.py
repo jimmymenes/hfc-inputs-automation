@@ -221,9 +221,13 @@ def _split_top(expr, op):
     return [p for p in parts if p]
 
 
-def _to_stata(clause, var):
-    """XLSForm expression -> Stata expression."""
-    e = _VAR.sub(lambda m: m.group(1), clause)
+def _to_stata(clause, var, calcs=frozenset()):
+    """XLSForm expression -> Stata expression.
+
+    `calcs` = names of calculate fields. SurveyCTO's Stata export leaves
+    calculate fields as text, so comparing one with a numeric variable gives
+    r(109) type mismatch; wrap them in real() so they compare as numbers."""
+    e = _VAR.sub(lambda m: f"real({m.group(1)})" if m.group(1) in calcs else m.group(1), clause)
     e = re.sub(r"(?<![\w.])\.(?![\w.])", var, e)          # "." = this field
     e = re.sub(r"(?<![<>!=])=(?!=)", "==", e)               # = -> ==
     e = re.sub(r"\s+and\s+", " & ", e, flags=re.I)
@@ -240,6 +244,7 @@ def derive_logic(rows, choices):
     skipped - list of (variable, reason) the user should review by hand
     """
     by_name = {r["name"]: r for r in rows}
+    calcs = {r["name"] for r in rows if r["base"] == "calculate"}
     rules, skipped = [], []
 
     # 1. Constraints that reference other fields, and fixed-length regexes.
@@ -291,13 +296,16 @@ def derive_logic(rows, choices):
         kept = [p for p in and_parts if "${" in p]
         if not kept:
             continue
-        expr = " & ".join(_to_stata(p, name) for p in kept)
+        expr = " & ".join(_to_stata(p, name, calcs) for p in kept)
+        uses_calc = any(x in calcs for x in refs)
         is_num = r["base"] in ("integer", "decimal")
         rules.append({"variable": name,
                       "label": r["message"] or r["label"],
                       "assert_": expr,
                       "if_condition": f"!missing({name})" if is_num else None,
-                      "notes": "from form constraint"})
+                      "notes": ("from form constraint; calculate field wrapped in real() - "
+                                "remove real() if Stata says the variable is already numeric")
+                               if uses_calc else "from form constraint"})
 
     # 2. "None" option must not be combined with other options.
     for r in rows:
