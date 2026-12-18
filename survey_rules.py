@@ -258,10 +258,13 @@ def derive_logic(rows, choices):
             n = m.group(1)
             expr = f"strlen({name})=={n}"
             extra = re.findall(r"\.\s*=\s*'?(-?\d+)'?", c)
+            # No double quotes in the output: the Stata DMS do-file wraps the
+            # assert text in quotes, so a quote inside it ends the string early
+            # (r(198) invalid name). real() turns the text code into a number.
             for code in extra:
-                expr += f' | {name}=="{code}"'
+                expr += f" | real({name})=={code}"
             if r["relevance"] or not r["required"]:
-                expr += f' | {name}==""'
+                expr += f" | missing({name})"
             rules.append({"variable": name, "label": r["message"] or f"{r['label']} has {n} digits",
                           "assert_": expr, "if_condition": None,
                           "notes": "from regex constraint"})
@@ -311,8 +314,8 @@ def derive_logic(rows, choices):
         code = none_codes[0]
         dummy = f"{r['name']}_{code}" if not code.startswith("-") else f"{r['name']}_n{code[1:]}"
         rules.append({"variable": r["name"],
-                      "label": '"None" not combined with other options',
-                      "assert_": f'{r["name"]}=="{code}"',
+                      "label": "None not combined with other options",
+                      "assert_": f"real({r['name']})=={code}",
                       "if_condition": f"{dummy}==1",
                       "notes": "from choice list"})
     return rules, skipped
